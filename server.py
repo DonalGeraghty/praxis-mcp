@@ -9,6 +9,12 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
 from janus_client import nutrition, parse_day
+from oauth_gate import OAuthGate, SCOPE
+
+AUTH_MODE = os.environ.get("PRAXIS_AUTH_MODE", "bearer")
+if AUTH_MODE not in ("bearer", "oauth"):
+    raise ValueError("Invalid PRAXIS_AUTH_MODE")
+TOOL_META = {"securitySchemes": [{"type": "oauth2", "scopes": [SCOPE]}]} if AUTH_MODE == "oauth" else None
 
 mcp = FastMCP(
     "Praxis",
@@ -21,19 +27,19 @@ mcp = FastMCP(
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
 
 
-@mcp.tool(annotations=READ_ONLY)
+@mcp.tool(annotations=READ_ONLY, meta=TOOL_META)
 async def get_today_nutrition() -> dict:
     """Get today's recorded food, calories and protein in Europe/Dublin."""
     return await nutrition("today")
 
 
-@mcp.tool(annotations=READ_ONLY)
+@mcp.tool(annotations=READ_ONLY, meta=TOOL_META)
 async def get_daily_nutrition(date: str) -> dict:
     """Get recorded food, calories and protein for a Dublin calendar date (YYYY-MM-DD)."""
     return await nutrition("daily", {"date": parse_day(date).isoformat()})
 
 
-@mcp.tool(annotations=READ_ONLY)
+@mcp.tool(annotations=READ_ONLY, meta=TOOL_META)
 async def get_nutrition_history(start: str, end: str) -> dict:
     """Get daily calorie and protein totals, inclusive dates, at most 31 days."""
     first, last = parse_day(start), parse_day(end)
@@ -67,9 +73,9 @@ class BearerGate:
         return await self.app(scope, receive, send)
 
 
-app = BearerGate(mcp.streamable_http_app())
+app = OAuthGate(mcp.streamable_http_app()) if AUTH_MODE == "oauth" else BearerGate(mcp.streamable_http_app())
 
 if __name__ == "__main__":
-    if len(os.environ.get("PRAXIS_ACCESS_TOKEN", "")) < 32 or not os.environ.get("JANUS_NUTRITION_TOKEN"):
+    if (AUTH_MODE == "bearer" and len(os.environ.get("PRAXIS_ACCESS_TOKEN", "")) < 32) or not os.environ.get("JANUS_NUTRITION_TOKEN"):
         raise SystemExit("Configure both secrets before starting Praxis")
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), access_log=False)
