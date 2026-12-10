@@ -1,0 +1,51 @@
+name: Deploy Praxis to Cloud Run
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: praxis-production
+  cancel-in-progress: false
+env:
+  PROJECT_ID: donal-geraghty-home
+  REGION: europe-west1
+  IMAGE: europe-west1-docker.pkg.dev/donal-geraghty-home/praxis-mcp/praxis-mcp
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - name: Build image before authentication
+        run: docker build -t "$IMAGE:$GITHUB_SHA" .
+      - name: Authenticate with Workload Identity Federation
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          project_id: ${{ env.PROJECT_ID }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Push image
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker push "$IMAGE:$GITHUB_SHA"
+      - name: Update existing private service
+        run: |
+          gcloud run services update praxis-mcp \
+            --project="$PROJECT_ID" --region="$REGION" \
+            --image="$IMAGE:$GITHUB_SHA" --quiet
+      - name: Verify ready revision
+        run: |
+          gcloud run services describe praxis-mcp \
+            --project="$PROJECT_ID" --region="$REGION" \
+            --format='value(status.latestReadyRevisionName,status.url)'
