@@ -37,3 +37,11 @@ This keeps the service behind Cloud Run IAM by default. For an external bearer-c
 ## Tests
 
 Two focused tests: date validation/tool forwarding, and HTTP authorization plus tool discovery. GitHub Actions runs them on pull requests. No real credentials or personal records in tests.
+
+## Optional OAuth mode (Auth0)
+
+The default bearer mode remains unchanged for private testing. OAuth mode replaces it completely; static Praxis tokens are not accepted in OAuth mode. Use a dedicated Auth0 tenant, a custom API with RS256 and identifier equal to the exact HTTPS MCP URL (including /mcp), and the permission nutrition:read. Enable Resource Parameter Compatibility Profile (RFC 8707) in tenant advanced settings. Use a predefined OAuth client with authorization code and S256 PKCE, and allowlist the exact redirect URI shown by ChatGPT. Use the Auth0 access token profile that emits azp and scope claims. Disable public signup, create only the owner, and copy the immutable user_id (sub) from Auth0 Users. Use a short access token lifetime; grant only nutrition:read. Enable refresh token rotation if using refresh tokens.
+
+Set PRAXIS_AUTH_MODE=oauth, PRAXIS_OAUTH_ISSUER (exact issuer including trailing slash), PRAXIS_OAUTH_RESOURCE (exact MCP URL), PRAXIS_OAUTH_SUBJECT (owner user_id), PRAXIS_OAUTH_CLIENT_ID (predefined client ID). No Auth0 client secret is needed by Praxis; configure it in the OAuth client only if applicable. Retain JANUS_NUTRITION_TOKEN. Never share credentials in logs or Git. The resource server checks signature, issuer, audience, expiry, issued-at, subject, authorized party and scope; rejects client credentials grants. It publishes only public OAuth discovery metadata without authentication.
+
+Deploy and test while Cloud Run is private first. Confirm the OAuth discovery response, unauthorized requests (including old static token), wrong subject/scope/audience and valid owner tool calls. Only after these checks explicitly allow Cloud Run public invocation for OAuth clients, keeping the application OAuth gate enabled. Verify the same denial tests externally. Do not switch a publicly invokable service back to bearer mode; revoke public invocation before rollback. ChatGPT connection and Auth0 tenant configuration must be tested separately. The GitHub workflow updates the image only, preserving service configuration.
