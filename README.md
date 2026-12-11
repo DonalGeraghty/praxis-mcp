@@ -1,47 +1,65 @@
 # Praxis MCP
 
-A small, single-owner, read-only MCP gateway to Nyx nutrition via Janus. No database or AI provider calls. HTTP transport at /mcp.
+**A secure, read-only gateway between personal applications and external AI clients.**
 
-## Tools
+Praxis Connect is the ChatGPT-facing integration for Praxis MCP. The server exposes recorded nutrition data from Janus without giving the AI client database access or the user's normal application session.
 
-- get_today_nutrition: today's recorded meals, calories and protein (Europe/Dublin).
-- get_daily_nutrition(date): one local calendar day, YYYY-MM-DD.
-- get_nutrition_history(start, end): inclusive daily totals, up to 31 days.
+[Atlas documentation](https://github.com/DonalGeraghty/atlas-docs) · [Janus API](https://github.com/DonalGeraghty/janus-api) · [Nyx UI](https://github.com/DonalGeraghty/nyx-ui)
 
-Requires the external-LLM nutrition endpoints from [Janus PR #49](https://github.com/DonalGeraghty/janus-api/pull/49) to be deployed and a token generated in Nyx Account. Empty days mean no records, not zero actual consumption.
+## How it works
 
-## Security and client compatibility
+```mermaid
+flowchart LR
+    C[ChatGPT / MCP client] -->|OAuth access token| P[Praxis MCP]
+    C -. Authorization .-> A[Auth0]
+    P -->|Scoped nutrition token| J[Janus API]
+    J --> F[(Firestore)]
+    N[Nyx Account] -. Generate or revoke nutrition token .-> J
+```
 
-Two independent credentials: JANUS_NUTRITION_TOKEN for outbound Janus access, and PRAXIS_ACCESS_TOKEN for incoming requests. Generate the latter with Python secrets.token_urlsafe(32). Use secret storage, never commit either or put them in URLs or chat. Every HTTP route requires Authorization: Bearer <PRAXIS_ACCESS_TOKEN>; no unauthenticated mode. Intended only for a trusted single-owner client. Rotate both credentials if compromised. Use TLS outside localhost. Do not expose this service to multiple users using the same upstream token.
+Praxis is a Python 3.12 FastMCP server using HTTP at `/mcp`, deployed on Google Cloud Run. It has no database and does not call an AI provider.
 
-This version supports MCP clients that can send a custom bearer header. It does NOT implement OAuth discovery or an OAuth authorization server; ChatGPT's plugin connection requires supported authentication and workspace eligibility. Do not select unauthenticated access or bypass the gate to make a connection work. For a ChatGPT integration, add OAuth with a real identity provider, validate audience and owner identity, and test discovery and consent before using real data. The OpenAI API remote MCP tool can supply an authorization token separately, subject to API billing.
+| Tool | Purpose |
+| --- | --- |
+| `get_today_nutrition` | Today's recorded entries and totals |
+| `get_daily_nutrition(date)` | Entries and totals for a selected date |
+| `get_nutrition_history(start, end)` | Inclusive daily totals, up to 31 days |
 
-## Local development
+Dates use Europe/Dublin and YYYY-MM-DD. Calories and protein are recorded estimates; a day without records does not establish zero consumption. Nutrition is the only currently exposed domain.
 
-Python 3.12:
+## Authentication
 
-    python -m venv .venv
-    pip install -r requirements.txt
-    python -m unittest discover -s tests -v
+Production uses Auth0 OAuth with the `nutrition:read` permission, a predefined client and a single authorized owner. The resource server validates signed access tokens, issuer, audience, lifetime, subject, authorized client and scope. Client-credentials grants and the legacy static bearer token are rejected in OAuth mode. Only discovery metadata is public; MCP calls require authorization.
 
-Activate the environment first. Set the three configuration environment variables from .env.example using your shell or secret manager; the server does not automatically load .env. Run python server.py. For local testing, use http://localhost:8080/mcp with the bearer header in a compatible MCP client.
+Praxis uses a separate revocable Janus nutrition token from Nyx Account for its upstream requests. This token is kept in Secret Manager, never sent to the MCP client. The Auth0 client secret belongs in the OAuth client configuration, not the Praxis server. Do not remove the application authorization gate when enabling Cloud Run invocation for an external client.
 
-## Cloud Run deployment (manual, after review)
+## Development
 
-Create two Secret Manager secrets named praxis-access-token and janus-nutrition-token, using the console or secure stdin. Grant the dedicated Praxis runtime service account Secret Manager Secret Accessor on these two secrets only. Enable Cloud Run, Cloud Build and Artifact Registry as needed. From the repository root:
+Create and activate a Python 3.12 virtual environment, then:
 
-    gcloud run deploy praxis-mcp --source . --region europe-west1 --service-account YOUR_PRAXIS_RUNTIME_SERVICE_ACCOUNT --set-env-vars JANUS_API_URL=https://janus-api-schep5xsoq-ew.a.run.app --set-secrets PRAXIS_ACCESS_TOKEN=praxis-access-token:latest,JANUS_NUTRITION_TOKEN=janus-nutrition-token:latest --no-allow-unauthenticated
+```bash
+pip install -r requirements.txt
+python -m unittest discover -s tests -v
+python server.py
+```
 
-This keeps the service behind Cloud Run IAM by default. For an external bearer-capable client, a deliberate later decision is required to allow network-level public invocation while retaining the application's bearer gate. Do not remove the application gate. Verify unauthenticated requests are denied, use a test account first, and confirm the three tools return the expected data. No automatic production deployment is configured.
+See [`.env.example`](.env.example) for supported environment variables. Export the required values securely before starting; the server does not automatically load a .env file.
 
-## Tests
+| Configuration | Purpose |
+| --- | --- |
+| `JANUS_API_URL` | Upstream HTTPS API |
+| `JANUS_NUTRITION_TOKEN` | Scoped upstream credential |
+| `PRAXIS_AUTH_MODE` | OAuth for production; bearer for private testing only |
+| `PRAXIS_OAUTH_ISSUER`, `PRAXIS_OAUTH_RESOURCE` | Exact issuer and MCP audience |
+| `PRAXIS_OAUTH_SUBJECT`, `PRAXIS_OAUTH_CLIENT_ID` | Authorized owner and client |
+| `PRAXIS_ACCESS_TOKEN` | Independent inbound secret for private bearer-mode testing |
 
-Two focused tests: date validation/tool forwarding, and HTTP authorization plus tool discovery. GitHub Actions runs them on pull requests. No real credentials or personal records in tests.
+Never switch a publicly invokable service to bearer mode without first revoking public invocation. Never commit actual credential values.
 
-## Optional OAuth mode (Auth0)
+## Deployment
 
-The default bearer mode remains unchanged for private testing. OAuth mode replaces it completely; static Praxis tokens are not accepted in OAuth mode. Use a dedicated Auth0 tenant, a custom API with RS256 and identifier equal to the exact HTTPS MCP URL (including /mcp), and the permission nutrition:read. Enable Resource Parameter Compatibility Profile (RFC 8707) in tenant advanced settings. Use a predefined OAuth client with authorization code and S256 PKCE, and allowlist the exact redirect URI shown by ChatGPT. Use the Auth0 access token profile that emits azp and scope claims. Disable public signup, create only the owner, and copy the immutable user_id (sub) from Auth0 Users. Use a short access token lifetime; grant only nutrition:read. Enable refresh token rotation if using refresh tokens.
+[GitHub Actions](.github/workflows/deploy.yml) tests and builds the image, authenticates to Google Cloud using Workload Identity Federation, pushes to Artifact Registry and updates the existing Cloud Run service image. Deployments run on main or manual dispatch from main. The workflow preserves runtime configuration, secrets and invocation policy.
 
-Set PRAXIS_AUTH_MODE=oauth, PRAXIS_OAUTH_ISSUER (exact issuer including trailing slash), PRAXIS_OAUTH_RESOURCE (exact MCP URL), PRAXIS_OAUTH_SUBJECT (owner user_id), PRAXIS_OAUTH_CLIENT_ID (predefined client ID). No Auth0 client secret is needed by Praxis; configure it in the OAuth client only if applicable. Retain JANUS_NUTRITION_TOKEN. Never share credentials in logs or Git. The resource server checks signature, issuer, audience, expiry, issued-at, subject, authorized party and scope; rejects client credentials grants. It publishes only public OAuth discovery metadata without authentication.
+Required Actions variables: `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT`. Cloud Run uses a dedicated Praxis runtime identity. Provision runtime secrets, IAM and OAuth settings separately.
 
-Deploy and test while Cloud Run is private first. Confirm the OAuth discovery response, unauthorized requests (including old static token), wrong subject/scope/audience and valid owner tool calls. Only after these checks explicitly allow Cloud Run public invocation for OAuth clients, keeping the application OAuth gate enabled. Verify the same denial tests externally. Do not switch a publicly invokable service back to bearer mode; revoke public invocation before rollback. ChatGPT connection and Auth0 tenant configuration must be tested separately. The GitHub workflow updates the image only, preserving service configuration.
+For shared infrastructure, architecture and operational documentation, start with [Atlas Docs](https://github.com/DonalGeraghty/atlas-docs).
