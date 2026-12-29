@@ -2,7 +2,7 @@
 
 **A secure, read-only gateway between personal applications and external AI clients.**
 
-Praxis Connect is the ChatGPT-facing integration for Praxis MCP. The server exposes recorded nutrition data from Janus without giving the AI client database access or the user's normal application session.
+Praxis Connect V2 is the current ChatGPT-facing integration for Praxis MCP (previously Praxis Connect). The server exposes recorded nutrition data from Janus without giving the AI client database access or the user's normal application session.
 
 [Atlas documentation](https://github.com/DonalGeraghty/atlas-docs) · [Janus API](https://github.com/DonalGeraghty/janus-api) · [Nyx UI](https://github.com/DonalGeraghty/nyx-ui)
 
