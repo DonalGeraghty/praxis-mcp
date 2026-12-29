@@ -17,7 +17,7 @@ flowchart LR
     N[Nyx Account] -. Generate or revoke nutrition token .-> J
 ```
 
-Praxis is a Python 3.12 FastMCP server using HTTP at `/mcp`, deployed on Google Cloud Run. It has no database and does not call an AI provider.
+Praxis is a Go MCP server using the official MCP Go SDK and stateless Streamable HTTP at `/mcp`. The container targets Google Cloud Run. It has no database and does not call an AI provider.
 
 | Tool | Purpose |
 | --- | --- |
@@ -35,15 +35,15 @@ Praxis uses a separate revocable Janus nutrition token from Nyx Account for its 
 
 ## Development
 
-Create and activate a Python 3.12 virtual environment, then:
+Install Go 1.26.5 or later, then:
 
 ```bash
-pip install -r requirements.txt
-python -m unittest discover -s tests -v
-python server.py
+go test ./...
+go vet ./...
+go build .
 ```
 
-See [`.env.example`](.env.example) for supported environment variables. Export the required values securely before starting; the server does not automatically load a .env file.
+See [`.env.example`](.env.example) for supported environment variables. Export the required values securely, then start `./praxis-mcp` (`.\praxis-mcp.exe` on Windows), or use `go run .`. The server does not automatically load a .env file. It listens on `PORT` (default 8080) and validates required configuration before opening the listener. Tests use synthetic data and local HTTPS servers; no cloud credentials are required. CI also runs the race detector.
 
 | Configuration | Purpose |
 | --- | --- |
@@ -58,8 +58,16 @@ Never switch a publicly invokable service to bearer mode without first revoking 
 
 ## Deployment
 
-[GitHub Actions](.github/workflows/deploy.yml) tests and builds the image, authenticates to Google Cloud using Workload Identity Federation, pushes to Artifact Registry and updates the existing Cloud Run service image. Deployments run on main or manual dispatch from main. The workflow preserves runtime configuration, secrets and invocation policy.
+[GitHub Actions](.github/workflows/deploy.yml) tests and builds the image, authenticates to Google Cloud using Workload Identity Federation, pushes to Artifact Registry and updates the existing Cloud Run service image. Deployments run on main or manual dispatch from main. The workflow preserves runtime configuration, secrets and invocation policy. The multi-stage Dockerfile builds a static Go binary and runs it as a non-root user in a distroless image with CA certificates.
 
 Required Actions variables: `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT`. Cloud Run uses a dedicated Praxis runtime identity. Provision runtime secrets, IAM and OAuth settings separately.
 
 For shared infrastructure, architecture and operational documentation, start with [Atlas Docs](https://github.com/DonalGeraghty/atlas-docs).
+
+## Go migration
+
+The Go implementation preserves the Python gateway's three tool names, argument names, read-only annotations, OAuth tool metadata, protected-resource discovery paths, upstream routes and credential boundaries. The same runtime environment variables are used. OAuth continues to accept only RS256 tokens for the configured issuer, resource, owner and client, with expiry, issued-at and `nutrition:read` checks; client-credentials tokens remain rejected. Signing keys are fetched on demand from the configured issuer, cached for five minutes and refreshed on an unknown key, with a five-second refresh cooldown.
+
+The Janus client reuses HTTP connections, retains a 15-second timeout and does not follow redirects. Upstream error bodies are never returned to MCP clients. Responses must be JSON objects no larger than 8 MiB; MCP request bodies are limited to 1 MiB. Dates and the 31-day inclusive history limit are checked before contacting Janus. The process handles SIGTERM for Cloud Run shutdown.
+
+Reference behavior: [Python implementation at 1704eb8](https://github.com/DonalGeraghty/praxis-mcp/tree/1704eb8f294a2d1f513b2b6cf8957fef649d3337). Reviewed 2026-12-29. A source rewrite does not establish a production deployment or a measured startup-time improvement; verify OAuth discovery, rejection cases and all three tools after a controlled release, and compare Cloud Run startup metrics under equivalent settings.
