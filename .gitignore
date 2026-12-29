@@ -2,3 +2,8 @@
 .venv/
 __pycache__/
 *.pyc
+/praxis
+/praxis.exe
+/praxis-mcp
+/praxis-mcp.exe
+/coverage.out

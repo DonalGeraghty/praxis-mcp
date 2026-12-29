@@ -3,3 +3,7 @@
 .venv
 __pycache__
 tests
+*.exe
+coverage.out
+README.md
+*.test
